@@ -5,7 +5,7 @@ import type { ContinuitySettings } from "../shared/settings";
 import { lastAssistantText, latestTurnItems } from "./timeline";
 
 export interface Classification {
-  class: Exclude<FailureClass, "manual">;
+  class: Exclude<FailureClass, "manual" | "context_overflow">;
   evidence: string;
   /** Epoch milliseconds when the provider said the limit resets, if stated. */
   resetAt?: number;
@@ -30,8 +30,40 @@ const RATE_LIMIT = [/\b429\b/, /rate[_ ]limit(?:ed|_error|_exceeded)?\b/i, /too 
 
 const OVERLOADED = [/overloaded(?:_error)?/i, /\b529\b/, /over capacity/i, /at capacity/i];
 
+const CONTEXT_OVERFLOW = [
+  /context[_ ](?:length|window|limit|size)/i,
+  /maximum context/i,
+  /context.{0,40}(?:too (?:long|large)|exceed|overflow)/i,
+  /prompt is too long/i,
+  /input is too long/i,
+  /too many (?:input )?tokens/i,
+  /exceeds? (?:the )?(?:maximum|max|model's)?.{0,30}tokens?/i,
+  /request (?:is )?too large/i,
+];
+
 /** Final assistant text is only trusted when it is a short status line, not a discussion. */
 const MAX_ASSISTANT_EVIDENCE_CHARS = 400;
+
+/**
+ * Recognizes a turn that failed because the conversation does not fit the model. Only a failed
+ * turn counts: a model that merely talks about context windows is not evidence.
+ */
+export function detectContextOverflow(
+  outcome: PluginTurnOutcome,
+  timeline: readonly AgentTimelineItem[],
+): string | null {
+  if (outcome.kind !== "failed") {
+    return null;
+  }
+  const evidence = [[outcome.error.code, outcome.error.message].filter(Boolean).join(": ")];
+  for (const item of latestTurnItems(timeline)) {
+    if (item.type === "error") {
+      evidence.push(item.message);
+    }
+  }
+  const match = evidence.find((text) => CONTEXT_OVERFLOW.some((pattern) => pattern.test(text)));
+  return match === undefined ? null : compact(match, 300);
+}
 
 export function classifyTurn(
   outcome: PluginTurnOutcome,

@@ -2,13 +2,14 @@ import { useRpc, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { failoverNowRpc, type TransitionCard as CardData } from "../shared/contracts";
-import { providerBadge } from "../shared/labels";
+import { providerBadge, shortModelName } from "../shared/labels";
 
 const REASON: Record<CardData["reason"], string> = {
   quota: "usage quota exhausted",
   rate_limit: "rate limited",
   overloaded: "provider overloaded",
   manual: "manual failover",
+  context_overflow: "the conversation did not fit the new model",
 };
 
 export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
@@ -17,6 +18,9 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
   const data = item.data;
   const from = providerBadge(data.fromProvider);
   const to = data.toProvider ? providerBadge(data.toProvider) : null;
+  const fromName = data.fromModel ? shortModelName(data.fromModel) : `${from.badge} ${from.label}`;
+  const toName = data.toModel ? shortModelName(data.toModel) : "the next model";
+  const inPlace = data.status === "switching" || data.status === "switched";
 
   const rpc = useRpc(failoverNowRpc);
   const [retrying, setRetrying] = useState(false);
@@ -32,6 +36,7 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
       const result = await rpc({ agentId });
       setRetryMessage(result.message);
       if (result.status === "created" && result.newAgentId && nav?.openAgent) {
+        // The successor is a separate chat; an in-place switch has none to open.
         nav.openAgent({ agentId: result.newAgentId });
       }
     } catch (err: any) {
@@ -42,9 +47,9 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
   };
 
   const tone =
-    data.status === "created"
+    data.status === "created" || data.status === "switched"
       ? theme.colors.statusSuccess
-      : data.status === "creating"
+      : data.status === "creating" || data.status === "switching"
         ? theme.colors.accent
         : data.status === "failed"
           ? theme.colors.statusDanger
@@ -94,10 +99,14 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
         return `Continuity: switching ${from.badge} ${from.label} → ${to ? `${to.badge} ${to.label}` : "fallback"}…`;
       case "created":
         return `Continued in ${data.toTitle ?? (to ? `${to.badge} ${to.label}` : "a new agent")}`;
+      case "switching":
+        return `Continuity: switching this chat ${fromName} → ${toName}…`;
+      case "switched":
+        return `Continuity: this chat now runs ${toName}`;
       case "failed":
-        return "Continuity: could not create the fallback agent";
+        return "Continuity: could not continue the task";
       case "exhausted":
-        return "Continuity: no fallback provider available";
+        return "Continuity: no fallback row available";
       case "halted":
         return "Continuity: automatic switching stopped";
     }
@@ -107,7 +116,9 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
     <View style={styles.card} accessibilityRole="summary">
       <Text style={styles.title}>{headline}</Text>
       <Text style={styles.body}>
-        {`${from.badge} ${from.label} stopped: ${REASON[data.reason]}`}
+        {inPlace
+          ? `${fromName} stopped: ${REASON[data.reason]}. No new chat was created.`
+          : `${from.badge} ${from.label} stopped: ${REASON[data.reason]}`}
       </Text>
       {data.evidence ? <Text style={styles.muted}>{`“${data.evidence}”`}</Text> : null}
       {data.toAgentId ? (
@@ -140,7 +151,7 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
             {retrying ? (
               <ActivityIndicator size="small" color={theme.colors.accentForeground} />
             ) : (
-              <Text style={styles.buttonText}>Retry on next provider</Text>
+              <Text style={styles.buttonText}>Retry on next row</Text>
             )}
           </Pressable>
           {retryMessage ? <Text style={styles.muted}>{retryMessage}</Text> : null}

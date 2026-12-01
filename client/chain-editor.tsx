@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { usePaseo } from '@getpaseo/plugin/client';
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { ChainEntry } from "../shared/settings";
-import { providerBadge } from '../shared/labels';
+import { providerBadge, providerIdOf, sameModel } from '../shared/labels';
 import { Dropdown } from './dropdown';
 
 interface ChainEditorProps {
@@ -28,6 +28,7 @@ export function ChainEditor({ chain, onChainChange, theme }: ChainEditorProps) {
 
     const chainItems = chain.map((chainEntry, idx) => {
       const snapshotEntry = entriesByProvider.get(chainEntry.provider);
+      const siblings = chain.filter(c => providerIdOf(c.provider) === providerIdOf(chainEntry.provider));
       return {
         provider: chainEntry.provider,
         chainEntry,
@@ -35,7 +36,14 @@ export function ChainEditor({ chain, onChainChange, theme }: ChainEditorProps) {
         inChain: true,
         chainIndex: idx,
         label: snapshotEntry?.label ?? chainEntry.provider,
-        isUnknown: !snapshotEntry
+        isUnknown: !snapshotEntry,
+        // Several rows of one provider are models to cycle through inside one chat.
+        sharesProvider: siblings.length > 1,
+        isDuplicate: chain.some((other, otherIdx) =>
+          otherIdx < idx &&
+          providerIdOf(other.provider) === providerIdOf(chainEntry.provider) &&
+          (other.model === chainEntry.model || sameModel(other.model, chainEntry.model))
+        ),
       };
     });
 
@@ -49,19 +57,35 @@ export function ChainEditor({ chain, onChainChange, theme }: ChainEditorProps) {
         inChain: false,
         chainIndex: null,
         label: e.label ?? e.provider,
-        isUnknown: false
+        isUnknown: false,
+        sharesProvider: false,
+        isDuplicate: false,
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
 
     return [...chainItems, ...nonChainItems];
   }, [chain, snapshotResult]);
 
-  const handleToggle = (provider: string, inChain: boolean) => {
-    if (inChain) {
-      onChainChange(chain.filter(c => c.provider !== provider));
+  const handleToggle = (provider: string, chainIndex: number | null) => {
+    if (chainIndex !== null) {
+      // Remove this row only: the provider may have other rows.
+      onChainChange(chain.filter((_, idx) => idx !== chainIndex));
     } else {
       onChainChange([...chain, { provider, model: null, modeId: null, thinkingOptionId: null }]);
     }
+  };
+
+  /** Adds another row for the same provider right below, on a model no row of it uses yet. */
+  const handleAddRow = (index: number, modelIds: string[]) => {
+    const source = chain[index];
+    if (!source) return;
+    const used = chain
+      .filter(c => providerIdOf(c.provider) === providerIdOf(source.provider))
+      .map(c => c.model);
+    const model = modelIds.find(id => !used.some(taken => sameModel(taken, id))) ?? null;
+    const newChain = [...chain];
+    newChain.splice(index + 1, 0, { ...source, model });
+    onChainChange(newChain);
   };
 
   const handleMoveUp = (index: number) => {
@@ -106,7 +130,7 @@ export function ChainEditor({ chain, onChainChange, theme }: ChainEditorProps) {
       {chain.length < 2 && (
         <View style={styles.warningBox}>
           <Text style={{ color: theme.colors.statusWarning, fontSize: 13 }}>
-            Warning: A fallback chain should ideally have at least 2 providers for continuity.
+            Warning: A fallback chain needs at least 2 rows for continuity.
           </Text>
         </View>
       )}
@@ -128,7 +152,7 @@ export function ChainEditor({ chain, onChainChange, theme }: ChainEditorProps) {
 
             return (
               <View 
-                key={`${item.provider}-${item.inChain}`} 
+                key={`${item.provider}-${item.chainIndex ?? 'off'}`} 
                 style={[
                   styles.row, 
                   { borderBottomColor: theme.colors.border },
@@ -138,7 +162,7 @@ export function ChainEditor({ chain, onChainChange, theme }: ChainEditorProps) {
                 <View style={styles.mainContent}>
                   <Switch
                     value={item.inChain}
-                    onValueChange={() => handleToggle(item.provider, item.inChain)}
+                    onValueChange={() => handleToggle(item.provider, item.chainIndex)}
                     trackColor={{ true: theme.colors.accent, false: theme.colors.surface2 }}
                   />
                   
@@ -151,6 +175,15 @@ export function ChainEditor({ chain, onChainChange, theme }: ChainEditorProps) {
                         Unknown or unavailable provider
                       </Text>
                     )}
+                    {item.isDuplicate ? (
+                      <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>
+                        Same model as a row above; pick another model
+                      </Text>
+                    ) : item.sharesProvider ? (
+                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+                        Switches the model inside the same chat
+                      </Text>
+                    ) : null}
                   </View>
                 </View>
 
@@ -183,6 +216,16 @@ export function ChainEditor({ chain, onChainChange, theme }: ChainEditorProps) {
                     )}
 
                     <View style={styles.orderControls}>
+                      {models.length > 1 && (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Add another ${item.label} row`}
+                          onPress={() => handleAddRow(item.chainIndex as number, models.map((m: any) => m.id as string))}
+                          style={[styles.iconBtn, { backgroundColor: theme.colors.surface2 }]}
+                        >
+                          <Text style={{ color: theme.colors.foreground }}>+</Text>
+                        </Pressable>
+                      )}
                       <Pressable 
                         disabled={isFirstChecked}
                         onPress={() => handleMoveUp(item.chainIndex as number)}

@@ -1,6 +1,6 @@
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { describe, expect, it } from "vitest";
-import { classifyTurn, parseResetAt } from "./classify";
+import { classifyTurn, detectContextOverflow, parseResetAt } from "./classify";
 
 const ALL = { quota: true, rateLimit: true, overloaded: false };
 const user = (text: string): AgentTimelineItem => ({ type: "user_message", text });
@@ -114,5 +114,33 @@ describe("parseResetAt", () => {
       new Date(2026, 8, 30, 15, 0, 0).getTime(),
     );
     expect(parseResetAt("resets 9am", now)).toBe(new Date(2026, 9, 1, 9, 0, 0).getTime());
+  });
+});
+
+describe("detectContextOverflow", () => {
+  it("recognizes common context-overflow errors on a failed turn", () => {
+    for (const message of [
+      "prompt is too long: 412345 tokens > 200000 maximum",
+      "This model's maximum context length is 128000 tokens",
+      "context_length_exceeded",
+      "Input is too long for requested model",
+      "Request too large for gpt on tokens per min",
+      "The context window is too large to compact",
+    ]) {
+      expect(detectContextOverflow(failed(message), [user("continue")]), message).not.toBeNull();
+    }
+  });
+
+  it("reads error items of the turn, not only the outcome", () => {
+    const turn: AgentTimelineItem[] = [user("continue"), { type: "error", message: "400: prompt is too long" }];
+    expect(detectContextOverflow(failed("Request failed"), turn)).toContain("prompt is too long");
+  });
+
+  it("ignores other failures and turns that completed", () => {
+    expect(detectContextOverflow(failed("401 invalid api key"), [user("continue")])).toBeNull();
+    expect(detectContextOverflow(failed("usage limit reached"), [user("continue")])).toBeNull();
+    expect(
+      detectContextOverflow(completed, [user("why?"), assistant("The prompt is too long for the context window.")]),
+    ).toBeNull();
   });
 });

@@ -17,6 +17,14 @@ import { SummarySettings } from "./summary-settings";
 
 const WARN_OPTIONS = [5, 10, 15, 20, 30, 50].map((pct) => ({ value: String(pct), label: `${pct}% left` }));
 
+const CONTEXT_LIMIT_OPTIONS = [
+  { value: "0", label: "Target model's window" },
+  ...[100_000, 150_000, 200_000, 300_000, 500_000, 800_000].map((tokens) => ({
+    value: String(tokens),
+    label: `${tokens / 1000}k tokens`,
+  })),
+];
+
 const COUNT_OPTIONS = ["1", "2", "3", "4", "5", "8"].map((value) => ({ label: value, value }));
 const BUDGET_OPTIONS = ["20000", "40000", "60000", "100000", "150000", "200000"].map((value) => ({
   label: `${Number(value) / 1000}k chars`,
@@ -54,7 +62,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         <SettingsCard>
           <SettingsSwitch
             label="Enable Paseo Continuity"
-            hint="When a turn fails on quota or rate limits, continue in a new agent on the next provider."
+            hint="When a turn fails on quota or rate limits, continue on the next row of the fallback chain."
             value={values.enabled}
             onValueChange={(enabled) => save({ ...values, enabled })}
           />
@@ -82,6 +90,8 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         info={
           <Text style={muted}>
             Select and order providers to use when the active provider runs out of quota or hits rate limits.
+            Press + on a row to add another model of the same provider: those rows are tried first, in
+            order and wrapping around, before the work moves to another provider.
           </Text>
         }
       >
@@ -107,6 +117,43 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             label="Provider badge in new chat titles"
             value={values.titleBadges}
             onValueChange={(titleBadges) => save({ ...values, titleBadges })}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Same-provider rows"
+        info={
+          <Text style={muted}>
+            Applies when the chain has several rows of the agent's provider. The Paseo app must be
+            open: it changes the model on the daemon's request. Without an app, or when the
+            conversation is too large for the next model, the task continues in a new chat.
+          </Text>
+        }
+      >
+        <SettingsCard>
+          <SettingsSwitch
+            label="Switch the model in the same chat"
+            hint="Off: every switch creates a new chat with a handoff, also within one provider."
+            value={values.inPlace.enabled}
+            onValueChange={(enabled) => save({ ...values, inPlace: { ...values.inPlace, enabled } })}
+          />
+          <SettingsSelect
+            label="Largest conversation to switch in place"
+            hint="A larger conversation continues in a new chat with a condensed handoff. Set a limit when the provider does not report model context windows, as Pi does not."
+            value={String(values.inPlace.maxContextTokens)}
+            options={CONTEXT_LIMIT_OPTIONS}
+            onValueChange={(value) =>
+              save({ ...values, inPlace: { ...values.inPlace, maxContextTokens: Number(value) } })
+            }
+          />
+          <SettingsSwitch
+            label="Compact ahead of time"
+            hint="After a turn that leaves the conversation above the limit, send /compact while the current model still has quota. Needs a limit above."
+            value={values.inPlace.autoCompact}
+            onValueChange={(autoCompact) =>
+              save({ ...values, inPlace: { ...values.inPlace, autoCompact } })
+            }
           />
         </SettingsCard>
       </SettingsSection>

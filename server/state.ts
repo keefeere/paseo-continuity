@@ -1,5 +1,10 @@
-import { providerIdOf } from "../shared/labels";
 import { GLOBAL_WINDOW_MS } from "./chain";
+
+/** What Continuity switched an agent to in place, kept until the next turn proves it works. */
+export interface InPlaceTarget {
+  provider: string;
+  model: string;
+}
 
 /**
  * In-memory failover state for one plugin process. Lost on reload or daemon
@@ -12,6 +17,10 @@ export class ContinuityState {
   private failoverTimes: number[] = [];
   /** Chains where all providers are cooling down or unavailable. */
   private readonly exhaustedChains = new Set<string>();
+  /** In-place switches in a row without a completed turn, per agent. */
+  private readonly inPlaceStreak = new Map<string, number>();
+  private readonly awaitingTurn = new Map<string, InPlaceTarget>();
+  private readonly compactRequested = new Set<string>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -49,14 +58,53 @@ export class ContinuityState {
     return this.inFlight.has(agentId);
   }
 
-  coolDown(provider: string, until: number): void {
-    const id = providerIdOf(provider);
+  /** `key` is a `rowKey`: a provider, or one model of a provider. */
+  coolDown(key: string, until: number): void {
+    const id = key.trim().toLowerCase();
     this.cooldowns.set(id, Math.max(until, this.cooldowns.get(id) ?? 0));
   }
 
-  isCoolingDown(provider: string): boolean {
-    const until = this.cooldowns.get(providerIdOf(provider));
+  isCoolingDown(key: string): boolean {
+    const until = this.cooldowns.get(key.trim().toLowerCase());
     return until !== undefined && until > this.now();
+  }
+
+  /** Records an in-place switch; the next turn of the agent runs on `target`. */
+  noteSwitch(agentId: string, target: InPlaceTarget): void {
+    this.inPlaceStreak.set(agentId, this.switchStreak(agentId) + 1);
+    this.awaitingTurn.set(agentId, target);
+  }
+
+  switchStreak(agentId: string): number {
+    return this.inPlaceStreak.get(agentId) ?? 0;
+  }
+
+  /** A turn completed, so the model the agent runs now works. */
+  noteProgress(agentId: string): void {
+    this.inPlaceStreak.delete(agentId);
+    this.awaitingTurn.delete(agentId);
+    // A chat that cycles models in place outlives its limits; let it fail over again later.
+    this.exhaustedChains.delete(agentId);
+  }
+
+  /** The target of an in-place switch whose first turn has not been judged yet; read once. */
+  takeAwaitingTurn(agentId: string): InPlaceTarget | null {
+    const target = this.awaitingTurn.get(agentId) ?? null;
+    this.awaitingTurn.delete(agentId);
+    return target;
+  }
+
+  /** Returns false when /compact was already requested and usage has not dropped since. */
+  requestCompact(agentId: string): boolean {
+    if (this.compactRequested.has(agentId)) {
+      return false;
+    }
+    this.compactRequested.add(agentId);
+    return true;
+  }
+
+  clearCompactRequest(agentId: string): void {
+    this.compactRequested.delete(agentId);
   }
 
   recordFailover(): void {

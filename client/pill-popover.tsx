@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { failoverNowRpc, getSettingsRpc } from "../shared/contracts";
-import { providerBadge, providerIdOf } from "../shared/labels";
+import { providerBadge, providerIdOf, sameModel, shortModelName } from "../shared/labels";
 import { formatPct, isLowQuota, summarizeQuota } from "../shared/usage";
 
 export const USAGE_QUERY_KEY = ["continuity-usage"];
@@ -24,7 +24,7 @@ export function createPillPopover(onSwitched: (input: { workspaceId: string; age
     const paseo = usePaseo();
     const failover = useRpc(failoverNowRpc);
     const readSettings = useRpc(getSettingsRpc);
-    const agent = useAgent(agentId, (a) => ({ provider: a.provider, status: a.status }));
+    const agent = useAgent(agentId, (a) => ({ provider: a.provider, model: a.model, status: a.status }));
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -40,9 +40,18 @@ export function createPillPopover(onSwitched: (input: { workspaceId: string; age
     const warnAt = settings.data?.warnAtRemainingPct ?? 15;
     const currentQuota = summarizeQuota(usage.data ?? [], current);
     const low = isLowQuota(currentQuota, warnAt);
-    const targets = (settings.data?.chain ?? []).filter(
-      (entry) => providerIdOf(entry.provider) !== providerIdOf(current),
-    );
+    const currentModel = agent?.model ?? null;
+    const inPlaceEnabled = settings.data?.inPlace.enabled ?? false;
+    // Other providers, plus other models of this provider: those switch inside this chat.
+    const targets = (settings.data?.chain ?? [])
+      .map((entry) => ({
+        entry,
+        sameProvider: providerIdOf(entry.provider) === providerIdOf(current),
+      }))
+      .filter(
+        ({ entry, sameProvider }) =>
+          !sameProvider || (entry.model !== null && !sameModel(entry.model, currentModel)),
+      );
 
     const styles = useMemo(
       () => ({
@@ -66,11 +75,20 @@ export function createPillPopover(onSwitched: (input: { workspaceId: string; age
       [theme],
     );
 
-    const move = async (provider: string) => {
-      setBusy(provider);
+    const move = async (key: string, provider: string, model: string | null) => {
+      setBusy(key);
       setError(null);
       try {
-        const result = await failover({ agentId, targetProvider: provider, handoff: "file" });
+        const result = await failover({
+          agentId,
+          targetProvider: provider,
+          ...(model ? { targetModel: model } : {}),
+          handoff: "file",
+        });
+        if (result.status === "switched") {
+          close();
+          return;
+        }
         if (result.status !== "created") {
           setError(result.message);
           return;
@@ -104,30 +122,38 @@ export function createPillPopover(onSwitched: (input: { workspaceId: string; age
         ) : null}
         {settings.isPending ? <ActivityIndicator size="small" color={theme.colors.accent} /> : null}
         {targets.length === 0 && settings.data ? (
-          <Text style={styles.muted}>Add another provider to the fallback chain in settings.</Text>
+          <Text style={styles.muted}>Add another row to the fallback chain in settings.</Text>
         ) : null}
-        {targets.map((entry) => {
+        {targets.map(({ entry, sameProvider }, index) => {
           const { badge, label } = providerBadge(entry.provider, entry.model);
           const quota = summarizeQuota(usage.data ?? [], entry.provider);
+          const key = `${index}:${entry.provider}/${entry.model ?? ""}`;
+          const switchesHere = sameProvider && inPlaceEnabled;
           return (
-            <View key={entry.provider} style={styles.row}>
+            <View key={key} style={styles.row}>
               <Text style={styles.title}>{badge}</Text>
               <View style={styles.rowText}>
-                <Text style={styles.title}>{label}</Text>
+                <Text style={styles.title}>
+                  {entry.model ? `${label} · ${shortModelName(entry.model)}` : label}
+                </Text>
                 <Text style={styles.muted}>
-                  {quota ? `${formatPct(quota.remainingPct)} left (${quota.windowLabel})` : "quota unknown"}
+                  {switchesHere
+                    ? "same chat, another model"
+                    : quota
+                      ? `${formatPct(quota.remainingPct)} left (${quota.windowLabel})`
+                      : "quota unknown"}
                 </Text>
               </View>
               <Pressable
                 accessibilityRole="button"
                 disabled={busy !== null}
                 style={styles.button}
-                onPress={() => void move(entry.provider)}
+                onPress={() => void move(key, entry.provider, entry.model)}
               >
-                {busy === entry.provider ? (
+                {busy === key ? (
                   <ActivityIndicator size="small" color={theme.colors.accentForeground} />
                 ) : (
-                  <Text style={styles.buttonText}>Compact & move</Text>
+                  <Text style={styles.buttonText}>{switchesHere ? "Switch model" : "Compact & move"}</Text>
                 )}
               </Pressable>
             </View>

@@ -2,6 +2,7 @@ import type { PluginButtonRegistration, PluginClientContext } from "@getpaseo/pl
 import { ChainPanel } from "./client/chain-panel";
 import { SettingsScreen } from "./client/settings-screen";
 import { createPillPopover } from "./client/pill-popover";
+import { startSwitchListener } from "./client/switch-listener";
 import { TransitionCard } from "./client/transition-card";
 import {
   TRANSITION_KIND,
@@ -15,6 +16,8 @@ import type { ContinuitySettings } from "./shared/settings";
 import { formatPct, isLowQuota, summarizeQuota, type UsageProvider } from "./shared/usage";
 
 export default function contribute(client: PluginClientContext) {
+  const stopSwitchListener = startSwitchListener(client);
+
   client.addTimelineRenderer({
     kind: TRANSITION_KIND,
     version: TRANSITION_VERSION,
@@ -50,12 +53,14 @@ export default function contribute(client: PluginClientContext) {
 
   client.addCommandCenterItem({
     id: "failover-now",
-    title: "Continuity: switch to next provider now",
+    title: "Continuity: switch to next chain row now",
     icon: "ArrowRightLeft",
-    keywords: ["continuity", "failover", "quota", "rate limit"],
+    keywords: ["continuity", "failover", "quota", "rate limit", "model", "provider"],
     context: "agent",
     async onSelect({ agent, rpc, openPanel }) {
       const result = await rpc(failoverNowRpc, { agentId: agent.id });
+      // An in-place model switch stays in this chat; there is no successor to show.
+      if (result.status === "switched") return;
       if (result.status !== "created") throw new Error(result.message);
       openPanel("chain");
     },
@@ -73,11 +78,12 @@ export default function contribute(client: PluginClientContext) {
 
   client.addSlashCommand({
     name: "continuity",
-    description: "Continue this task on the next provider in the fallback chain",
+    description: "Continue this task on the next row of the fallback chain",
     argumentHint: "",
     context: "agent",
     async onSubmit({ agent, rpc, openPanel }) {
       const result = await rpc(failoverNowRpc, { agentId: agent.id });
+      if (result.status === "switched") return;
       if (result.status !== "created") throw new Error(result.message);
       openPanel("chain");
     },
@@ -195,6 +201,7 @@ export default function contribute(client: PluginClientContext) {
     });
 
   return () => {
+    stopSwitchListener();
     clearInterval(usageTimer);
     lifetime.abort();
     removeAllPills();

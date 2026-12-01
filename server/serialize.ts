@@ -21,6 +21,7 @@ const REASON_TEXT: Record<FailureClass, string> = {
   rate_limit: "rate limited",
   overloaded: "provider overloaded",
   manual: "manual failover requested by the user",
+  context_overflow: "the conversation no longer fit the model's context window",
 };
 
 /**

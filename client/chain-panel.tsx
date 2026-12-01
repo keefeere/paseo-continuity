@@ -59,7 +59,7 @@ export function ChainPanel({ agentId, theme, layout, navigation }: PluginAgentPa
       const result = await rpc({ agentId });
       if (result.status === "created" && result.newAgentId && navigation) {
         navigation.openAgent({ agentId: result.newAgentId });
-      } else if (result.status !== "created") {
+      } else if (result.status !== "created" && result.status !== "switched") {
         setSwitchError(result.message);
       }
     } catch (err: any) {
@@ -115,7 +115,7 @@ export function ChainPanel({ agentId, theme, layout, navigation }: PluginAgentPa
           {switching ? (
             <ActivityIndicator size="small" color={theme.colors.accentForeground} />
           ) : (
-            <Text style={styles.buttonText}>⇄ Switch to next provider now</Text>
+            <Text style={styles.buttonText}>⇄ Switch to next chain row now</Text>
           )}
         </Pressable>
         {switchError ? <Text style={styles.errorText}>{switchError}</Text> : null}
@@ -123,7 +123,10 @@ export function ChainPanel({ agentId, theme, layout, navigation }: PluginAgentPa
       {chain.isPending ? <Text style={styles.muted}>Loading…</Text> : null}
       {chain.isError ? <Text style={styles.muted}>{String(chain.error)}</Text> : null}
       {chain.data && chain.data.length <= 1 ? (
-        <Text style={styles.muted}>This agent has not been handed over to another provider.</Text>
+        <Text style={styles.muted}>
+          This agent has not been handed over to another agent. Model switches inside this chat
+          appear as cards in its timeline.
+        </Text>
       ) : null}
       {chain.data?.map((row, index) => {
         const { badge, label } = providerBadge(row.provider, row.model);

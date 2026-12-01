@@ -29,6 +29,34 @@ export function providerIdOf(provider: string): string {
   return id.trim().toLowerCase();
 }
 
+/** The model part of "provider/model", or null for a bare provider ID. */
+export function modelIdOf(provider: string): string | null {
+  const slash = provider.indexOf("/");
+  const model = slash === -1 ? "" : provider.slice(slash + 1).trim();
+  return model || null;
+}
+
+/**
+ * Identifies one chain target for cooldowns: the provider alone when the model is unknown,
+ * otherwise "provider/model". Unlike `providerIdOf`, it keeps the model.
+ */
+export function rowKey(provider: string, model?: string | null): string {
+  const id = providerIdOf(provider);
+  const name = model?.trim().toLowerCase();
+  return name ? `${id}/${name}` : id;
+}
+
+export function sameModel(left: string | null | undefined, right: string | null | undefined): boolean {
+  if (!left || !right) return false;
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+/** "openai-codex/gpt-5" reads better as "gpt-5" where the room is tight. */
+export function shortModelName(model: string): string {
+  const slash = model.lastIndexOf("/");
+  return slash === -1 ? model : model.slice(slash + 1);
+}
+
 export function providerBadge(provider: string, model?: string | null) {
   const id = providerIdOf(provider);
   if (model && /gemini/i.test(model)) {

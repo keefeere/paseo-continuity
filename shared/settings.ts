@@ -1,6 +1,10 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
+/**
+ * One row of the fallback chain. A provider may appear in several rows with different models:
+ * those rows are tried first and, with `inPlace.enabled`, in the same chat.
+ */
 export const ChainEntrySchema = z.object({
   /** Paseo provider ID, e.g. "codex", "claude", "opencode". */
   provider: z.string().min(1),
@@ -29,6 +33,22 @@ export const ContinuitySettingsSchema = z.object({
     { provider: "codex", model: null, modeId: "auto", thinkingOptionId: null },
     { provider: "claude", model: null, modeId: "default", thinkingOptionId: null },
   ]),
+  /**
+   * Rows that name the agent's own provider with another model. Continuity switches the model
+   * inside the same chat instead of creating a successor.
+   */
+  inPlace: z
+    .object({
+      enabled: z.boolean().default(true),
+      /**
+       * The largest conversation, in tokens, that is switched in place. A larger one continues in
+       * a new chat with a condensed handoff. 0 uses only the target model's own context window.
+       */
+      maxContextTokens: z.number().int().min(0).max(4_000_000).default(0),
+      /** Sends /compact after a turn that leaves the conversation above `maxContextTokens`. */
+      autoCompact: z.boolean().default(false),
+    })
+    .default({ enabled: true, maxContextTokens: 0, autoCompact: false }),
   contextMode: ContextModeSchema.default("automatic"),
   budgets: z
     .object({

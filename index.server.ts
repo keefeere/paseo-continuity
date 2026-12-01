@@ -1,13 +1,36 @@
-import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { failoverNowRpc, getSettingsRpc } from "./shared/contracts";
+import type { PaseoApi } from "@getpaseo/client";
+import type { PluginHookAgent, PluginServerContext, PluginTurnOutcome } from "@getpaseo/plugin/server";
+import {
+  failoverNowRpc,
+  getSettingsRpc,
+  switchRequestsSubscription,
+  switchResultRpc,
+} from "./shared/contracts";
 import { DEFAULT_SETTINGS, continuitySettings, type ContinuitySettings } from "./shared/settings";
-import { classifyTurn } from "./server/classify";
-import { errorText, loadTimeline, runFailover, type FailoverResult } from "./server/failover";
+import { classifyTurn, detectContextOverflow } from "./server/classify";
+import {
+  errorText,
+  formatTokens,
+  loadTimeline,
+  loadTurn,
+  rowsOfProvider,
+  runFailover,
+  type FailoverRequest,
+  type FailoverResult,
+} from "./server/failover";
 import { ContinuityState } from "./server/state";
+import { SwitchBroker } from "./server/switch-broker";
+
+interface TurnEvent {
+  agent: PluginHookAgent;
+  turnId: string | null;
+  outcome: PluginTurnOutcome;
+}
 
 export default function contribute(server: PluginServerContext) {
   const settingsHandle = server.registerSettings(continuitySettings);
   const state = new ContinuityState();
+  const broker = new SwitchBroker();
   let settings: ContinuitySettings = DEFAULT_SETTINGS;
   let stopped = false;
 
@@ -26,103 +49,187 @@ export default function contribute(server: PluginServerContext) {
     }
   });
 
-  server.on("agent.turn_ended", (event, { paseo }) => {
-    if (stopped || !settings.enabled || settings.chain.length < 2) return;
-    if (event.outcome.kind === "canceled") return;
-    if (event.agent.parentAgentId !== null && !settings.includeSubagents) return;
-    if (state.isHandled(event.agent.id) || state.isInFlight(event.agent.id)) return;
+  /** Sends /compact when a finished turn left the conversation above the in-place limit. */
+  const compactAhead = async (paseo: PaseoApi, agent: PluginHookAgent) => {
+    const { enabled, autoCompact, maxContextTokens } = settings.inPlace;
+    if (!enabled || !autoCompact || maxContextTokens <= 0) return;
+    // Only chats that can be switched in place need to stay small.
+    if (rowsOfProvider(settings.chain, agent.provider) < 2) return;
+    const handle = paseo.agents.ref(agent.id);
+    const usedTokens = (await handle.refresh())?.agent.lastUsage?.contextWindowUsedTokens;
+    if (usedTokens === undefined || usedTokens <= maxContextTokens) {
+      state.clearCompactRequest(agent.id);
+      return;
+    }
+    if (!state.requestCompact(agent.id)) return;
+    const commands = await handle.commands();
+    if (!commands.commands.some((command) => command.name === "compact")) {
+      console.log("[continuity] agent has no /compact command, not compacting", agent.id);
+      return;
+    }
+    console.log("[continuity] compacting ahead of a model switch", {
+      agentId: agent.id,
+      usedTokens: formatTokens(usedTokens),
+      limit: formatTokens(maxContextTokens),
+    });
+    await handle.send("/compact");
+  };
 
-    const classification = classifyTurn(event.outcome, event.timeline, settings.triggers);
-    if (!classification) return;
-    if (!state.startInFlight(event.agent.id)) return;
+  const handleTurn = async (event: TurnEvent, paseo: PaseoApi) => {
+    const agentId = event.agent.id;
+    const turn = await loadTurn(paseo, agentId, event.turnId).catch((error: unknown) => {
+      console.error("[continuity] could not read the turn", agentId, errorText(error));
+      return [];
+    });
+    const switchedTo = state.takeAwaitingTurn(agentId);
+    const classification = classifyTurn(event.outcome, turn, settings.triggers);
+
+    let request: Omit<FailoverRequest, "agent" | "turnId" | "timeline">;
+    if (classification) {
+      request = {
+        reason: classification.class,
+        evidence: classification.evidence,
+        ...(classification.resetAt === undefined ? {} : { resetAt: classification.resetAt }),
+      };
+    } else {
+      // The first turn after an in-place switch failed because the conversation does not fit the
+      // new model: move to a new chat on that model with a condensed handoff.
+      const overflow = switchedTo ? detectContextOverflow(event.outcome, turn) : null;
+      if (!switchedTo || overflow === null) {
+        if (event.outcome.kind === "completed") {
+          state.noteProgress(agentId);
+          await compactAhead(paseo, event.agent).catch((error: unknown) => {
+            console.error("[continuity] could not compact", agentId, errorText(error));
+          });
+        }
+        return;
+      }
+      request = {
+        reason: "context_overflow",
+        evidence: overflow,
+        targetProvider: switchedTo.provider,
+        targetModel: switchedTo.model,
+        newAgentOnly: true,
+      };
+    }
+    if (settings.chain.length < 2) return;
 
     console.log("[continuity] failover triggered", {
-      agentId: event.agent.id,
+      agentId,
       provider: event.agent.provider,
-      class: classification.class,
-      evidence: classification.evidence,
+      class: request.reason,
+      evidence: request.evidence,
     });
-
-    // Detached: agent creation can outlast the 30 s hook timeout.
-    void runFailover(paseo, settings, state, {
+    const timeline = await loadTimeline(paseo, agentId).catch((error: unknown) => {
+      console.error("[continuity] could not read the timeline", agentId, errorText(error));
+      return turn;
+    });
+    const result = await runFailover(paseo, settings, state, broker, {
       agent: event.agent,
       turnId: event.turnId,
-      timeline: event.timeline,
-      reason: classification.class,
-      evidence: classification.evidence,
-      ...(classification.resetAt === undefined ? {} : { resetAt: classification.resetAt }),
-    })
-      .then((result) => {
-        if (result.status === "created") {
-          state.claim(event.agent.id);
-        } else {
-          // If failover did not create a successor (exhausted, halted, failed),
-          // release so the user can retry once they configure new providers.
-          state.release(event.agent.id);
-        }
-      })
+      timeline,
+      ...request,
+    });
+    if (result.status === "created") {
+      state.claim(agentId);
+    } else {
+      // Without a successor (switched in place, exhausted, halted, failed) the agent stays
+      // eligible: it keeps running, or the user retries once they change the chain.
+      state.release(agentId);
+    }
+  };
+
+  server.addHook("agent.turn.after", async (event, { paseo }) => {
+    if (stopped || !settings.enabled) return;
+    if (event.outcome.kind === "canceled") return;
+    if (event.agent.parentAgentId !== null && !settings.includeSubagents) return;
+    const agentId = event.agent.id;
+    if (state.isHandled(agentId) || !state.startInFlight(agentId)) return;
+
+    // Detached: reading history and creating an agent can outlast the hook.
+    void handleTurn(event, paseo)
       .catch((error: unknown) => {
-        state.release(event.agent.id);
-        console.error("[continuity] failover crashed", event.agent.id, errorText(error));
+        state.release(agentId);
+        console.error("[continuity] failover crashed", agentId, errorText(error));
       })
       .finally(() => {
-        state.finishInFlight(event.agent.id);
+        state.finishInFlight(agentId);
       });
+  });
+
+  // Not async: a subscription closes when its handler's promise settles.
+  server.handle(switchRequestsSubscription, (_input, { push, signal }) => {
+    const leave = broker.subscribe(push);
+    console.log("[continuity] app connected for model switches", { apps: broker.subscriberCount });
+    signal.addEventListener(
+      "abort",
+      () => {
+        leave();
+        console.log("[continuity] app disconnected", { apps: broker.subscriberCount });
+      },
+      { once: true },
+    );
+  });
+
+  server.handle(switchResultRpc, async ({ requestId, ok, error }) => {
+    return { accepted: broker.report(requestId, ok, error) };
   });
 
   server.handle(getSettingsRpc, async (): Promise<ContinuitySettings> => {
     return settings;
   });
 
-  server.handle(failoverNowRpc, async ({ agentId, targetProvider, handoff }, { paseo }): Promise<FailoverResult> => {
-    if (settings.chain.length < 2) {
-      return { status: "skipped", newAgentId: null, message: "Configure at least two providers in the fallback chain." };
-    }
-    if (state.isInFlight(agentId)) {
-      return { status: "skipped", newAgentId: null, message: "Failover is already in progress for this agent." };
-    }
-    if (!state.startInFlight(agentId)) {
-      return { status: "skipped", newAgentId: null, message: "Failover is already in progress for this agent." };
-    }
-    try {
-      const handle = paseo.agents.ref(agentId);
-      const refreshed = await handle.refresh();
-      if (!refreshed) {
-        return { status: "failed", newAgentId: null, message: `Agent ${agentId} was not found.` };
+  server.handle(
+    failoverNowRpc,
+    async ({ agentId, targetProvider, targetModel, handoff }, { paseo }): Promise<FailoverResult> => {
+      if (settings.chain.length < 2 && !targetProvider) {
+        return { status: "skipped", newAgentId: null, message: "Configure at least two rows in the fallback chain." };
       }
-      const timeline = await loadTimeline(paseo, agentId);
-      const agent = refreshed.agent;
-      const result = await runFailover(paseo, settings, state, {
-        agent: {
-          id: agent.id,
-          workspaceId: agent.workspaceId ?? null,
-          provider: agent.provider,
-          cwd: agent.cwd,
-          title: agent.title,
-        },
-        turnId: null,
-        timeline,
-        reason: "manual",
-        evidence: "",
-        ...(targetProvider ? { targetProvider } : {}),
-        ...(handoff ? { handoff } : {}),
-      });
-      if (result.status === "created") {
-        state.claim(agentId);
-      } else {
+      if (!state.startInFlight(agentId)) {
+        return { status: "skipped", newAgentId: null, message: "Failover is already in progress for this agent." };
+      }
+      try {
+        const handle = paseo.agents.ref(agentId);
+        const refreshed = await handle.refresh();
+        if (!refreshed) {
+          return { status: "failed", newAgentId: null, message: `Agent ${agentId} was not found.` };
+        }
+        const timeline = await loadTimeline(paseo, agentId);
+        const agent = refreshed.agent;
+        const result = await runFailover(paseo, settings, state, broker, {
+          agent: {
+            id: agent.id,
+            workspaceId: agent.workspaceId ?? null,
+            provider: agent.provider,
+            cwd: agent.cwd,
+            title: agent.title,
+          },
+          turnId: null,
+          timeline,
+          reason: "manual",
+          evidence: "",
+          ...(targetProvider ? { targetProvider } : {}),
+          ...(targetModel ? { targetModel } : {}),
+          ...(handoff ? { handoff } : {}),
+        });
+        if (result.status === "created") {
+          state.claim(agentId);
+        } else {
+          state.release(agentId);
+        }
+        return result;
+      } catch (error) {
         state.release(agentId);
+        return { status: "failed", newAgentId: null, message: errorText(error) };
+      } finally {
+        state.finishInFlight(agentId);
       }
-      return result;
-    } catch (error) {
-      state.release(agentId);
-      return { status: "failed", newAgentId: null, message: errorText(error) };
-    } finally {
-      state.finishInFlight(agentId);
-    }
-  });
+    },
+  );
 
   return () => {
     stopped = true;
     unsubscribe();
+    broker.dispose();
   };
 }

@@ -34,9 +34,16 @@ function fakeDaemon(options: {
 } = {}) {
   const cards: Array<{ id: string; data: Record<string, unknown> }> = [];
   const send = vi.fn(async (_text: string) => {});
-  const create = vi.fn(async (_options: { config: { provider: string }; prompt: string; labels: Record<string, string> }) => ({
-    id: "successor-12345678",
-  }));
+  const create = vi.fn(
+    async (_options: {
+      idempotencyKey: string;
+      config: { provider: string };
+      prompt: string;
+      labels: Record<string, string>;
+    }) => ({
+      id: "successor-12345678",
+    }),
+  );
   const paseo = {
     agents: {
       ref: () => ({
@@ -314,6 +321,82 @@ describe("runFailover manual switch", () => {
 
     expect(result.status).toBe("failed");
     expect(daemon.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("runFailover creation idempotency", () => {
+  const codexAgent = {
+    id: "agent-1",
+    workspaceId: "w1",
+    provider: "codex",
+    cwd: "/tmp/p",
+    title: "Fix login",
+  };
+
+  it("uses a fresh key for every manual retry", async () => {
+    const manual = request({
+      reason: "manual",
+      evidence: "",
+      turnId: null,
+      targetProvider: "codex",
+      targetModel: "gpt",
+    });
+
+    const first = fakeDaemon({ model: "gpt" });
+    const second = fakeDaemon({ model: "gpt" });
+    await runFailover(first.paseo, settings(), new ContinuityState(), new SwitchBroker(), manual);
+    await runFailover(second.paseo, settings(), new ContinuityState(), new SwitchBroker(), manual);
+
+    const firstKey = first.create.mock.calls[0]![0].idempotencyKey;
+    const secondKey = second.create.mock.calls[0]![0].idempotencyKey;
+    expect(firstKey).toMatch(/^continuity:agent-1:manual:[0-9a-f-]+:codex\/gpt$/);
+    expect(secondKey).toMatch(/^continuity:agent-1:manual:[0-9a-f-]+:codex\/gpt$/);
+    expect(firstKey).not.toBe(secondKey);
+  });
+
+  it("keeps the key stable for the same automatic turn and target", async () => {
+    const failure = request({
+      agent: codexAgent,
+      turnId: "turn-1",
+      targetProvider: "pi",
+      targetModel: "a/one",
+    });
+
+    const first = fakeDaemon({ model: "gpt" });
+    const second = fakeDaemon({ model: "gpt" });
+    await runFailover(first.paseo, settings(), new ContinuityState(), new SwitchBroker(), failure);
+    await runFailover(second.paseo, settings(), new ContinuityState(), new SwitchBroker(), failure);
+
+    expect(first.create.mock.calls[0]![0].idempotencyKey).toBe(
+      second.create.mock.calls[0]![0].idempotencyKey,
+    );
+  });
+
+  it("changes the key when the same turn retries on a different target", async () => {
+    const base = { agent: codexAgent, turnId: "turn-1", targetProvider: "pi" };
+
+    const first = fakeDaemon({ model: "gpt" });
+    const second = fakeDaemon({ model: "gpt" });
+    await runFailover(
+      first.paseo,
+      settings(),
+      new ContinuityState(),
+      new SwitchBroker(),
+      request({ ...base, targetModel: "a/one" }),
+    );
+    await runFailover(
+      second.paseo,
+      settings(),
+      new ContinuityState(),
+      new SwitchBroker(),
+      request({ ...base, targetModel: "b/two" }),
+    );
+
+    const firstKey = first.create.mock.calls[0]![0].idempotencyKey;
+    const secondKey = second.create.mock.calls[0]![0].idempotencyKey;
+    expect(firstKey).toContain(":pi/a/one");
+    expect(secondKey).toContain(":pi/b/two");
+    expect(firstKey).not.toBe(secondKey);
   });
 });
 

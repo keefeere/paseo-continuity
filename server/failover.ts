@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { PaseoApi } from "@getpaseo/client";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import {
@@ -297,8 +298,13 @@ export async function runFailover(
     const workspace = agent.workspaceId
       ? paseo.workspaces.ref(agent.workspaceId)
       : await paseo.workspaces.open(agent.cwd);
+    // A manual retry is a new user action, so it needs a fresh key. Reusing the
+    // old key with a different handoff, title or target makes Paseo reject the
+    // creation with agent_request_key_conflict.
+    const attempt = request.turnId ?? `manual:${randomUUID()}`;
+    const idempotencyKey = `continuity:${agent.id}:${attempt}:${target.provider}/${target.model}`;
     const created = await workspace.agents.create({
-      idempotencyKey: `continuity:${agent.id}:${request.turnId ?? "manual"}`,
+      idempotencyKey,
       config: {
         provider: `${target.provider}/${target.model}`,
         ...(target.modeId ? { modeId: target.modeId } : {}),

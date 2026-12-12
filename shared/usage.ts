@@ -19,13 +19,20 @@ export interface QuotaSummary {
   resetsAt: string | null;
 }
 
-/** Returns the tightest quota window for a provider, or null when usage is unknown. */
+/** Returns the tightest quota window for a provider/model, or null when usage is unknown. */
 export function summarizeQuota(
   providers: readonly UsageProvider[],
   provider: string,
+  model?: string | null,
 ): QuotaSummary | null {
   const id = providerIdOf(provider);
-  const report = providers.find((candidate) => providerIdOf(candidate.providerId) === id);
+  const openCodeGo = id === "opencode" && model?.trim().toLowerCase().startsWith("opencode-go/");
+  const matches = providers.filter((candidate) => {
+    const candidateId = providerIdOf(candidate.providerId);
+    if (!openCodeGo) return candidateId === id;
+    return candidateId === "opencode-go" || candidateId.startsWith("opencode-go:");
+  });
+  const report = openCodeGo ? (matches.length === 1 ? matches[0] : null) : matches[0];
   if (!report || report.status !== "available") return null;
   let tightest: QuotaSummary | null = null;
   for (const window of report.windows) {

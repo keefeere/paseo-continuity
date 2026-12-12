@@ -38,7 +38,7 @@ export function createPillPopover(onSwitched: (input: { workspaceId: string; age
     const current = agent?.provider ?? "";
     const running = agent?.status === "running";
     const warnAt = settings.data?.warnAtRemainingPct ?? 15;
-    const currentQuota = summarizeQuota(usage.data ?? [], current);
+    const currentQuota = summarizeQuota(usage.data ?? [], current, agent?.model);
     const low = isLowQuota(currentQuota, warnAt);
     const currentModel = agent?.model ?? null;
     const inPlaceEnabled = settings.data?.inPlace.enabled ?? false;
@@ -126,7 +126,7 @@ export function createPillPopover(onSwitched: (input: { workspaceId: string; age
         ) : null}
         {targets.map(({ entry, sameProvider }, index) => {
           const { badge, label } = providerBadge(entry.provider, entry.model);
-          const quota = summarizeQuota(usage.data ?? [], entry.provider);
+          const quota = summarizeQuota(usage.data ?? [], entry.provider, entry.model);
           const key = `${index}:${entry.provider}/${entry.model ?? ""}`;
           const switchesHere = sameProvider && inPlaceEnabled;
           return (

@@ -1,4 +1,4 @@
-import type { AgentTimelineItem, ToolCallDetail } from "@getpaseo/protocol/agent-types";
+import type { AgentTimelineItem, ToolCallDetail } from "./protocol-types";
 import type { FailureClass } from "../shared/contracts";
 import { userMessages } from "./timeline";
 
@@ -43,7 +43,7 @@ export function buildHandoffPrompt(
     "",
     `The previous agent (provider \`${meta.fromProvider}\`, agent id \`${meta.fromAgentId}\`) stopped: ${REASON_TEXT[meta.reason]}${meta.evidence ? ` — "${meta.evidence}"` : ""}.`,
     `You are continuing the same task in the same working directory \`${meta.cwd}\`.`,
-    "Any file changes the previous agent made are already on disk. Inspect the current state (for example `git status` and `git diff`) before acting.",
+    "Any file changes the previous agent made are already on disk. Inspect the current state of the working directory before acting. If it is a git repository, use `git status` and `git diff` to review those changes.",
     "Do not redo work that is already complete. Continue from the latest user request; if the transcript ends mid-step, finish that step.",
     "The transcript below was captured by Paseo from the previous agent's timeline; it may be truncated.",
   ].join("\n");

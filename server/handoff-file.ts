@@ -17,6 +17,6 @@ export async function writeHandoffFile(cwd: string, agentId: string, handoff: st
   return [
     "You are continuing a task that another agent started on a different provider.",
     `Read the handoff file first: ${file}`,
-    "It holds the original task, the latest request, and a condensed transcript. Then inspect the working tree (`git status`, `git diff`) and continue from where the previous agent stopped. Do not redo completed work.",
+    "It holds the original task, the latest request, and a condensed transcript. Inspect the current state of the working directory before acting. If it is a git repository, use `git status` and `git diff` to review the working tree. Continue from where the previous agent stopped. Do not redo completed work.",
   ].join("\n");
 }

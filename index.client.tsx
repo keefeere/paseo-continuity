@@ -91,7 +91,7 @@ export default function contribute(client: PluginClientContext) {
 
   // Composer pills management
   const pills = new Map<string, PluginButtonRegistration>();
-  const agents = new Map<string, { provider: string }>();
+  const agents = new Map<string, { provider: string; model: string | null }>();
   const lifetime = new AbortController();
   const PillPopover = createPillPopover(({ workspaceId, agentId }) =>
     client.openPanel("chain", { workspaceId, agentId }),
@@ -100,9 +100,9 @@ export default function contribute(client: PluginClientContext) {
   let cachedSettings: ContinuitySettings | null = null;
   let usage: UsageProvider[] = [];
 
-  const pillPresentation = (provider: string) => {
+  const pillPresentation = (provider: string, model: string | null) => {
     const settings = cachedSettings;
-    const quota = summarizeQuota(usage, provider);
+    const quota = summarizeQuota(usage, provider, model);
     const low = settings !== null && isLowQuota(quota, settings.warnAtRemainingPct);
     const name = providerBadge(provider).label;
     return {
@@ -114,7 +114,7 @@ export default function contribute(client: PluginClientContext) {
   const refreshPills = () => {
     for (const [agentId, pill] of pills) {
       const agent = agents.get(agentId);
-      if (agent) pill.update(pillPresentation(agent.provider));
+      if (agent) pill.update(pillPresentation(agent.provider, agent.model));
     }
   };
 
@@ -129,14 +129,14 @@ export default function contribute(client: PluginClientContext) {
       .catch(() => {});
   };
 
-  const registerPill = (agent: { id: string; workspaceId?: string | null; provider: string }) => {
+  const registerPill = (agent: { id: string; workspaceId?: string | null; provider: string; model: string | null }) => {
     if (lifetime.signal.aborted || !agent.workspaceId) return;
     const agentId = agent.id;
     const workspaceId = agent.workspaceId;
-    agents.set(agentId, { provider: agent.provider });
+    agents.set(agentId, { provider: agent.provider, model: agent.model });
     const existing = pills.get(agentId);
     if (existing) {
-      existing.update(pillPresentation(agent.provider));
+      existing.update(pillPresentation(agent.provider, agent.model));
       return;
     }
 
@@ -149,7 +149,7 @@ export default function contribute(client: PluginClientContext) {
         button: {
           title: "Continue on another provider",
           icon: "ArrowRightLeft",
-          ...pillPresentation(agent.provider),
+          ...pillPresentation(agent.provider, agent.model),
           behavior: { kind: "popover", Content: PillPopover },
         },
       }),

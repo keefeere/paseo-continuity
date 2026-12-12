@@ -59,6 +59,14 @@ describe("buildHandoffPrompt", () => {
     expect(prompt).toContain("usage quota exhausted");
   });
 
+  it("always asks for working directory inspection and makes git commands conditional", () => {
+    const prompt = buildHandoffPrompt(longTimeline(1), { ...meta, cwd: "/plain-folder" }, 60_000);
+    expect(prompt).toContain("Inspect the current state of the working directory before acting.");
+    expect(prompt).toContain(
+      "If it is a git repository, use `git status` and `git diff` to review those changes.",
+    );
+  });
+
   it("redacts secrets in the transcript", () => {
     const timeline: AgentTimelineItem[] = [
       { type: "user_message", text: "use key sk-proj-abcdefghijklmnopqrstuvwxyz123456 please" },

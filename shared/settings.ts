@@ -31,7 +31,7 @@ export const ContinuitySettingsSchema = z.object({
     .default({ quota: true, rateLimit: true, overloaded: false }),
   chain: z.array(ChainEntrySchema).default([
     { provider: "codex", model: null, modeId: "auto", thinkingOptionId: null },
-    { provider: "claude", model: null, modeId: "default", thinkingOptionId: null },
+    { provider: "claude", model: null, modeId: "auto", thinkingOptionId: null },
   ]),
   /**
    * Rows that name the agent's own provider with another model. Continuity switches the model

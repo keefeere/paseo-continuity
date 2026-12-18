@@ -20,8 +20,10 @@ const QUOTA = [
   /you(?:'|’)?ve (?:hit|reached) your (?:usage |weekly |daily |monthly |session )?limit/i,
   /out of credits/i,
   /credit balance is too low/i,
-  /quota (?:exceeded|exhausted)/i,
-  /exceeded your current quota/i,
+  // Also the error code "quota_exceeded", e.g. a gateway's HTTP 402 body:
+  // {"error":{"message":"You have exceeded your monthly quota","code":"quota_exceeded"}}
+  /quota[_ ](?:exceeded|exhausted)/i,
+  /exceeded your (?:current |monthly |weekly |daily )?quota/i,
   /resource[_ ]exhausted/i,
   /usage_limit/i,
 ];

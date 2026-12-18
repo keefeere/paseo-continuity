@@ -40,6 +40,9 @@ pi      google/gemini-pro
 codex   (default model)
 ```
 
+Turn on **Keep the agent's mode** to start a new agent in the failed agent's mode, such as Plan,
+when the next provider has a mode with that ID. Otherwise the row's mode applies.
+
 ### Several models of one provider
 
 Rows of the agent's own provider are tried first, in order and wrapping around, so an agent on

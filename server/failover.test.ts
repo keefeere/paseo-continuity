@@ -31,13 +31,17 @@ function fakeDaemon(options: {
   usedTokens?: number;
   windows?: Record<string, number>;
   labels?: Record<string, string>;
+  /** The failed agent's current mode. */
+  modeId?: string | null;
+  /** Mode IDs the codex provider offers. */
+  codexModes?: string[];
 } = {}) {
   const cards: Array<{ id: string; data: Record<string, unknown> }> = [];
   const send = vi.fn(async (_text: string) => {});
   const create = vi.fn(
     async (_options: {
       idempotencyKey: string;
-      config: { provider: string };
+      config: { provider: string; modeId?: string };
       prompt: string;
       labels: Record<string, string>;
     }) => ({
@@ -50,6 +54,7 @@ function fakeDaemon(options: {
         refresh: async () => ({
           agent: {
             model: options.model === undefined ? "a/one" : options.model,
+            currentModeId: options.modeId ?? null,
             labels: options.labels ?? {},
             ...(options.usedTokens === undefined
               ? {}
@@ -73,6 +78,7 @@ function fakeDaemon(options: {
             enabled: true,
             status: "ready",
             models: [{ provider: "codex", id: "gpt", label: "GPT", isDefault: true }],
+            modes: (options.codexModes ?? []).map((id) => ({ id, label: id })),
           },
         ],
       }),
@@ -420,6 +426,48 @@ describe("runFailover across providers", () => {
     expect(state.isCoolingDown("codex")).toBe(true);
     expect(statuses(daemon.cards)).toEqual(["creating", "created"]);
     expect(daemon.cards[0]!.id).toBe("transition");
+  });
+});
+
+describe("runFailover successor mode", () => {
+  // The agent runs pi/a/one; the next row is codex, whose row asks for "default".
+  const chain = [{ ...row("codex"), modeId: "default" }, row("pi", "a/one")];
+  const codexModes = ["plan", "default", "bypassPermissions"];
+
+  it("keeps the failed agent's mode when keepMode is on and the target has it", async () => {
+    const daemon = fakeDaemon({ modeId: "plan", codexModes });
+
+    await runFailover(
+      daemon.paseo,
+      settings({ chain, keepMode: true }),
+      new ContinuityState(),
+      new SwitchBroker(),
+      request(),
+    );
+
+    expect(daemon.create.mock.calls[0]![0].config.modeId).toBe("plan");
+  });
+
+  it("uses the row's mode when the target has no mode with the failed agent's ID", async () => {
+    const daemon = fakeDaemon({ modeId: "build", codexModes });
+
+    await runFailover(
+      daemon.paseo,
+      settings({ chain, keepMode: true }),
+      new ContinuityState(),
+      new SwitchBroker(),
+      request(),
+    );
+
+    expect(daemon.create.mock.calls[0]![0].config.modeId).toBe("default");
+  });
+
+  it("uses the row's mode when keepMode is off", async () => {
+    const daemon = fakeDaemon({ modeId: "plan", codexModes });
+
+    await runFailover(daemon.paseo, settings({ chain }), new ContinuityState(), new SwitchBroker(), request());
+
+    expect(daemon.create.mock.calls[0]![0].config.modeId).toBe("default");
   });
 });
 

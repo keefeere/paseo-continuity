@@ -34,6 +34,11 @@ export const ContinuitySettingsSchema = z.object({
     { provider: "claude", model: null, modeId: "default", thinkingOptionId: null },
   ]),
   /**
+   * Starts a successor in the failed agent's mode when the target provider has a mode with the
+   * same ID, such as "plan". Otherwise the row's mode applies.
+   */
+  keepMode: z.boolean().default(false),
+  /**
    * Rows that name the agent's own provider with another model. Continuity switches the model
    * inside the same chat instead of creating a successor.
    */

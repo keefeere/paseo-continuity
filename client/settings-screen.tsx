@@ -102,6 +102,12 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             theme={theme}
           />
           <SettingsSwitch
+            label="Keep the agent's mode"
+            hint="Start the new agent in the failed agent's mode, such as Plan, when the next provider has that mode. Otherwise the row's mode applies."
+            value={values.keepMode}
+            onValueChange={(keepMode) => save({ ...values, keepMode })}
+          />
+          <SettingsSwitch
             label="Show Continuity pill in composer"
             hint="Display a quick failover button in the chat composer bar."
             value={values.showComposerPill}

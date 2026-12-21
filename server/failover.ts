@@ -77,7 +77,8 @@ interface Catalog {
   canonical(provider: string, model: string): string;
   defaultModel(provider: string): string | null;
   windowTokens(provider: string, model: string): number | null;
-  modeFor(provider: string, wanted: string | null): string | undefined;
+  /** `preferred` wins when the provider lists a mode with that ID; then `wanted`, then the default. */
+  modeFor(provider: string, wanted: string | null, preferred?: string | null): string | undefined;
 }
 
 const TAIL_BUDGET_WITH_SUMMARY = 15_000;
@@ -176,6 +177,9 @@ export async function runFailover(
     preferSameProvider: settings.inPlace.enabled && !request.newAgentOnly,
     // A new chat on the model the agent already runs is the cure for an overflowing one.
     allowCurrentModel: request.newAgentOnly === true,
+    ...(settings.keepMode && refreshed?.agent.currentModeId
+      ? { keepModeId: refreshed.agent.currentModeId }
+      : {}),
   });
   if (!target) {
     state.markChainExhausted(position.chainId);
@@ -378,6 +382,8 @@ function resolveTarget(
     forcedModel?: string;
     preferSameProvider: boolean;
     allowCurrentModel: boolean;
+    /** The failed agent's mode, kept on a target that has it (`keepMode`). */
+    keepModeId?: string;
   },
 ): ResolvedTarget | null {
   const resolveModel = (entry: ChainEntry) => {
@@ -393,7 +399,7 @@ function resolveTarget(
       entry: row.entry,
       provider: row.provider,
       model: row.model,
-      modeId: catalog.modeFor(row.provider, row.entry.modeId),
+      modeId: catalog.modeFor(row.provider, row.entry.modeId, input.keepModeId),
       thinkingOptionId: row.entry.thinkingOptionId ?? undefined,
       sameProvider: row.sameProvider,
       windowTokens: catalog.windowTokens(row.provider, row.model),
@@ -467,9 +473,13 @@ async function loadCatalog(paseo: PaseoApi, cwd: string): Promise<Catalog> {
       return models.find((candidate) => candidate.isDefault)?.id ?? models[0]?.id ?? null;
     },
     windowTokens: (provider, model) => find(provider, model)?.contextWindowMaxTokens ?? null,
-    modeFor(provider, wanted) {
+    modeFor(provider, wanted, preferred) {
       const info = entries.get(provider);
       const modes = info?.modes ?? [];
+      // Unlike `wanted`, a kept mode needs the provider to list it: mode IDs differ between harnesses.
+      if (preferred && modes.some((mode) => mode.id === preferred)) {
+        return preferred;
+      }
       const modeId =
         wanted && (modes.length === 0 || modes.some((mode) => mode.id === wanted))
           ? wanted

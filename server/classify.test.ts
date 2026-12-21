@@ -35,6 +35,55 @@ describe("classifyTurn", () => {
     expect(result?.class).toBe("quota");
   });
 
+  it("detects quota_exceeded as an error code", () => {
+    const result = classifyTurn(failed("Payment Required", "quota_exceeded"), [user("fix it")], ALL);
+    expect(result?.class).toBe("quota");
+  });
+
+  it('detects "exceeded your monthly quota" without an error code', () => {
+    const result = classifyTurn(
+      failed("You have exceeded your monthly quota"),
+      [user("fix it")],
+      ALL,
+    );
+    expect(result?.class).toBe("quota");
+  });
+
+  it("detects a gateway 402 quota error relayed by Claude Code", () => {
+    const result = classifyTurn(
+      failed(
+        'API Error: 402 {"error":{"message":"You have exceeded your monthly quota","code":"quota_exceeded"}}',
+      ),
+      [user("fix it")],
+      ALL,
+    );
+    expect(result?.class).toBe("quota");
+  });
+
+  it("detects a gateway 402 quota error relayed by OpenCode", () => {
+    const body = JSON.stringify({
+      error: { message: "You have exceeded your monthly quota", code: "quota_exceeded" },
+    });
+    const result = classifyTurn(
+      failed(
+        JSON.stringify({
+          name: "APIError",
+          data: {
+            message: body,
+            statusCode: 402,
+            isRetryable: false,
+            responseHeaders: { "content-type": "application/json" },
+            responseBody: body,
+            metadata: { url: "https://gateway.example/v1/chat/completions" },
+          },
+        }),
+      ),
+      [user("fix it")],
+      ALL,
+    );
+    expect(result?.class).toBe("quota");
+  });
+
   it("detects a Claude usage-limit status line on a completed turn and parses the epoch", () => {
     const now = 1_759_000_000_000;
     const result = classifyTurn(

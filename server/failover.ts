@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PaseoApi } from "./protocol-types";
-import type { AgentTimelineItem } from "./protocol-types";
+import type { AgentTimelineItem, PaseoApi } from "./protocol-types";
 import {
   TRANSITION_KIND,
   TRANSITION_ROW_ID,

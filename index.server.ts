@@ -31,14 +31,17 @@ export default function contribute(server: PluginServerContext) {
   const settingsHandle = server.registerSettings(continuitySettings);
   const state = new ContinuityState();
   const broker = new SwitchBroker();
-  let settings: ContinuitySettings = DEFAULT_SETTINGS;
+  // No chain until the settings load, and none while they are invalid: the default chain
+  // could start an agent on a provider the user never put in their chain. A missing
+  // settings file reads as ready with the defaults.
+  let settings: ContinuitySettings = { ...DEFAULT_SETTINGS, chain: [] };
   let stopped = false;
 
   void settingsHandle.read().then((current) => {
     if (current.status === "ready") {
       settings = current.values;
     } else {
-      console.error("[continuity] settings invalid, using defaults:", current.error);
+      console.error("[continuity] settings invalid, failover is off until they are fixed:", current.error);
     }
   });
   const unsubscribe = settingsHandle.subscribe((next) => {

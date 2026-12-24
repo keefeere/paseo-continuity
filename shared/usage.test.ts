@@ -11,6 +11,15 @@ const providers: UsageProvider[] = [
     ],
   },
   { providerId: "claude", status: "error", windows: [{ label: "5h", remainingPct: 1 }] },
+  {
+    providerId: "opencode-go:account-hash",
+    status: "available",
+    windows: [
+      { label: "Rolling", remainingPct: 40 },
+      { label: "Weekly", usedPct: 85 },
+      { label: "Monthly", remainingPct: 70 },
+    ],
+  },
 ];
 
 describe("summarizeQuota", () => {
@@ -20,6 +29,63 @@ describe("summarizeQuota", () => {
       windowLabel: "5h",
       resetsAt: null,
     });
+  });
+
+  it.each(["opencode-go/step-5", "opencode-go/deepseek-v4.1-flash"])(
+    "matches an OpenCode Go model to its hashed usage report: %s",
+    (model) => {
+      expect(summarizeQuota(providers, "opencode", model)).toEqual({
+        remainingPct: 15,
+        windowLabel: "Weekly",
+        resetsAt: null,
+      });
+    },
+  );
+
+  it.each(["unavailable", "available"] as const)(
+    "prefers the OpenCode Go report when the generic report comes first: %s",
+    (status) => {
+      const reports: UsageProvider[] = [
+        {
+          providerId: "opencode",
+          status,
+          windows: [{ label: "Generic", remainingPct: 90 }],
+        },
+        providers[2],
+      ];
+      expect(summarizeQuota(reports, "opencode", "opencode-go/step-5")).toEqual({
+        remainingPct: 15,
+        windowLabel: "Weekly",
+        resetsAt: null,
+      });
+    },
+  );
+
+  it("returns null when multiple OpenCode Go reports could match", () => {
+    const reports: UsageProvider[] = [
+      providers[2],
+      {
+        providerId: "opencode-go:another-account-hash",
+        status: "available",
+        windows: [{ label: "Weekly", remainingPct: 80 }],
+      },
+    ];
+    expect(summarizeQuota(reports, "opencode", "opencode-go/step-5")).toBeNull();
+  });
+
+  it("does not fall back to the generic report for an OpenCode Go model", () => {
+    expect(
+      summarizeQuota(
+        [{ providerId: "opencode", status: "available", windows: [{ label: "Generic", remainingPct: 90 }] }],
+        "opencode",
+        "opencode-go/step-5",
+      ),
+    ).toBeNull();
+  });
+
+  it("does not match other OpenCode models to the OpenCode Go report", () => {
+    expect(summarizeQuota(providers, "opencode", "other-provider/model")).toBeNull();
+    expect(summarizeQuota(providers, "opencode")).toBeNull();
   });
 
   it("returns null for unavailable or unknown providers", () => {
